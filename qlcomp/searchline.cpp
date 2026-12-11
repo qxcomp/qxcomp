@@ -22,6 +22,14 @@
 #define QP_TX QPalette::Text
 #endif
 
+namespace {
+/* 弹窗里的“清空历史”行: 加零宽空格做哨兵,避免与真实搜索词冲突 */
+QString historyClearItemText()
+{
+    return QString(QChar(0x200B)) + qFromUtf8("清空搜索历史");
+}
+}
+
 // ==================== SearchInputEdit ====================
 
 SearchInputEdit::SearchInputEdit(QWidget* parent)
@@ -246,6 +254,48 @@ void SearchLineEdit::setSuggestions(const QStringList& items) {
     }
 }
 
+void SearchLineEdit::setHistory(const QStringList& items)
+{
+    m_history = items;
+    while (m_history.size() > 20) {
+#ifdef QT3_BUILD
+        const QString lastItem = m_history.last();
+        m_history.remove(lastItem);
+#else
+        m_history.removeLast();
+#endif
+    }
+}
+
+void SearchLineEdit::addHistory(const QString& text)
+{
+    const QString t = qTrim(text);
+    if (t.isEmpty()) return;
+#ifdef QT3_BUILD
+    m_history.remove(t);
+#else
+    m_history.removeAll(t);
+#endif
+    m_history.prepend(t);
+    while (m_history.size() > 20) {
+#ifdef QT3_BUILD
+        const QString lastItem = m_history.last();
+        m_history.remove(lastItem);
+#else
+        m_history.removeLast();
+#endif
+    }
+    if (m_popup->isVisible()) showPopup();
+}
+
+void SearchLineEdit::clearHistory()
+{
+    if (m_history.isEmpty()) return;
+    m_history.clear();
+    hidePopup();
+    emit historyCleared();
+}
+
 void SearchLineEdit::setText(const QString& text) {
     m_edit->releasePlaceholder();
     m_edit->setText(text);
@@ -326,6 +376,8 @@ bool SearchLineEdit::eventFilter(QObject* watched, QEvent* event) {
             if (m_popup->isVisible()) {
                 QTimer::singleShot(0, this, SLOT(hidePopup()));
             }
+        } else if (event->type() == QEvent::FocusIn) {
+            QTimer::singleShot(0, this, SLOT(onEditFocusIn()));
         }
     } else if (watched == m_clearLabel) {
         if (event->type() == QEvent::MouseButtonPress) {
@@ -366,10 +418,19 @@ void SearchLineEdit::onSuggestionClicked() {
     activateCurrentSuggestion();
 }
 
+void SearchLineEdit::onEditFocusIn()
+{
+    if (!popupItems().isEmpty()) showPopup();
+}
+
 void SearchLineEdit::activateCurrentSuggestion() {
     QString t = currentSuggestion();
     if (t.isEmpty()) {
         hidePopup();
+        return;
+    }
+    if (t == historyClearItemText()) {
+        clearHistory();
         return;
     }
     m_edit->setText(t);
@@ -383,15 +444,17 @@ void SearchLineEdit::moveListSelection(int delta) {
         return;
     }
 #ifdef QT3_BUILD
-    int next = m_list->currentItem() + delta;
+    int cur = m_list->currentItem();
 #else
-    int next = m_list->currentRow() + delta;
+    int cur = m_list->currentRow();
 #endif
-    if (next < 0) {
-        next = count - 1;
-    }
-    if (next >= count) {
-        next = 0;
+    int next;
+    if (cur < 0) {
+        next = (delta > 0) ? 0 : count - 1;
+    } else {
+        next = cur + delta;
+        if (next < 0) next = count - 1;
+        if (next >= count) next = 0;
     }
 #ifdef QT3_BUILD
     m_list->setCurrentItem(next);
@@ -417,13 +480,17 @@ QString SearchLineEdit::currentSuggestion() const {
 }
 
 void SearchLineEdit::showPopup() {
-    if (m_suggestions.isEmpty()) {
+    QStringList items = popupItems();
+    const bool showClear = !m_history.isEmpty() && m_edit->actualText().isEmpty();
+    if (showClear)
+        items.append(historyClearItemText());
+    if (items.isEmpty()) {
         hidePopup();
         return;
     }
 
     int rowHeight = m_list->fontMetrics().height() + 6;
-    int count = m_suggestions.count();
+    int count = items.count();
     int popupHeight = count * rowHeight + 6;
     if (popupHeight > 200) {
         popupHeight = 200;
@@ -435,21 +502,53 @@ void SearchLineEdit::showPopup() {
 #ifdef QT3_BUILD
     m_list->clear();
     for (int i = 0; i < count; ++i) {
-        m_list->insertItem(m_suggestions[i], -1);
+        m_list->insertItem(items[i], -1);
     }
-    m_list->setCurrentItem(0);
+    m_list->clearSelection();
+    if (!m_edit->actualText().isEmpty())
+        m_list->setCurrentItem(0);
 #else
     m_list->clear();
     for (int i = 0; i < count; ++i) {
-        m_list->addItem(new QListWidgetItem(m_suggestions.at(i)));
+        m_list->addItem(new QListWidgetItem(items.at(i)));
     }
-    m_list->setCurrentRow(0);
+    m_list->clearSelection();
+    if (!m_edit->actualText().isEmpty())
+        m_list->setCurrentRow(0);
 #endif
 
     QPoint g = m_edit->mapToGlobal(QPoint(0, m_edit->height() + 1));
     m_popup->setGeometry(g.x(), g.y(), m_edit->width(), popupHeight);
     m_popup->show();
     m_popup->raise();
+}
+
+QStringList SearchLineEdit::popupItems() const
+{
+    const QString raw = m_edit->actualText();
+    const QString t = qToLower(raw);
+    const bool empty = t.isEmpty();
+    QStringList out;
+    const int kMax = 10;
+    if (!empty) {
+        for (int i = 0; i < m_suggestions.size() && out.size() < kMax; ++i) {
+            if (qIndexOf(qToLower(m_suggestions[i]), t) >= 0
+                && !out.contains(m_suggestions[i]))
+                out.append(m_suggestions[i]);
+        }
+    }
+    for (int i = 0; i < m_history.size() && out.size() < kMax; ++i) {
+        const QString& h = m_history[i];
+        if ((empty || qIndexOf(qToLower(h), t) >= 0) && !out.contains(h))
+            out.append(h);
+    }
+    if (empty) {
+        for (int i = 0; i < m_suggestions.size() && out.size() < kMax; ++i) {
+            if (!out.contains(m_suggestions[i]))
+                out.append(m_suggestions[i]);
+        }
+    }
+    return out;
 }
 
 void SearchLineEdit::hidePopup() {

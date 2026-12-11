@@ -36,6 +36,7 @@ LimeScrollBar::LimeScrollBar(Qt::Orientation orientation, QWidget* parent)
     , m_fadeState(Hidden)
     , m_hovered(false)
     , m_isVisible(false)
+    , m_wheelAccum(0)
 {
     m_fadeTimer = new QTimer(this);
     connect(m_fadeTimer, SIGNAL(timeout()), this, SLOT(onFadeIn()));
@@ -319,3 +320,21 @@ void LimeScrollBar::sliderChange(SliderChange change) {
     }
 }
 #endif
+
+int LimeScrollBar::wheelScrollPx(int dy, int lineH, int linesPerNotch)
+{
+    if (dy == 0 || lineH <= 0 || linesPerNotch <= 0) return 0;
+    const int sign = (dy > 0) ? 1 : -1;
+    /* 方向翻转时清残余,防止反向迟滞 */
+    if (m_wheelAccum != 0 && ((m_wheelAccum > 0) != (dy > 0)))
+        m_wheelAccum = 0;
+    m_wheelAccum += dy;
+    const int pxPerNotch = lineH * linesPerNotch;
+    /* 按绝对值换算,避免负数整除在老编译器上的截断差异 */
+    const int absAccum = m_wheelAccum * sign;
+    const int px = (absAccum * pxPerNotch) / 120;
+    if (px == 0) return 0;
+    const int back = (px * 120) / pxPerNotch; /* 整数回扣(绝对值) */
+    m_wheelAccum -= back * sign;
+    return px * sign;
+}

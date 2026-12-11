@@ -4,8 +4,8 @@
 # todo self depends setting
 
 # LimeStyle theme system
-LIME_STYLE_H = $$PWD/StyleParams.h $$PWD/LimeStyle.h $$PWD/LimeScrollBar.h
-LIME_STYLE_CPP = $$PWD/StyleParams.cpp $$PWD/LimeStyle.cpp $$PWD/LimeScrollBar.cpp
+LIME_STYLE_H = $$PWD/StyleParams.h $$PWD/LimeStyle.h $$PWD/LimeScrollBar.h $$PWD/LimeLoadingBar.h $$PWD/LimeLoadingManager.h
+LIME_STYLE_CPP = $$PWD/StyleParams.cpp $$PWD/LimeStyle.cpp $$PWD/LimeScrollBar.cpp $$PWD/LimeLoadingBar.cpp $$PWD/LimeLoadingManager.cpp
 
 QTCOMP_CPP = $$PWD/limelog.cpp $$PWD/appsetup.cpp $$PWD/qlcompat34.cpp \
           $$PWD/wraplabel.cpp \

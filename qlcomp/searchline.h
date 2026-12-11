@@ -52,6 +52,10 @@ public:
 
     void setPlaceholders(const QString& blurText, const QString& focusText);
     void setSuggestions(const QStringList& items);
+    void setHistory(const QStringList& items);
+    QStringList history() const { return m_history; }
+    void addHistory(const QString& text);
+    void clearHistory();
     QString text() const { return m_edit->actualText(); }
     void setText(const QString& text);
     void resetToPlaceholder();
@@ -61,6 +65,7 @@ signals:
     void textChanged(const QString& text);
     void cleared();
     void triggered(const QString& text);
+    void historyCleared();
 
 protected:
     void paintEvent(QPaintEvent* event);
@@ -70,12 +75,14 @@ private slots:
     void onEditTextChanged(const QString& text);
     void onClearClicked();
     void onSuggestionClicked();
+    void onEditFocusIn();
 
 private:
     SearchInputEdit* m_edit;
     QLabel* m_iconLabel;
     QLabel* m_clearLabel;
     QStringList m_suggestions;
+    QStringList m_history;
     QFrame* m_popup;
     SearchList* m_list;
 
@@ -84,6 +91,7 @@ private:
     void moveListSelection(int delta);
     void activateCurrentSuggestion();
     QString currentSuggestion() const;
+    QStringList popupItems() const;
 };
 
 #endif // SEARCHLINE_H

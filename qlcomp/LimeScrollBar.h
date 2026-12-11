@@ -23,6 +23,9 @@ public:
     LimeScrollBar(Qt::Orientation orientation, QWidget* parent = 0);
     void showTemporarily();
     void updateStyle();
+    /* 滚轮 delta(1/8度) -> 本次滚动像素(正=上推/away, 负=下推)。
+     * 内部按实例累积余数,适配 Qt4/macOS 小 delta; 视图层无需持有状态。 */
+    int wheelScrollPx(int dy, int lineH, int linesPerNotch = 3);
 
 protected:
     void paintEvent(QPaintEvent* event);
@@ -51,6 +54,7 @@ private:
     bool m_hovered;
     bool m_isVisible;
     const StyleParams* m_lastParams;
+    int m_wheelAccum;
 
     QTimer* m_fadeTimer;
     QTimer* m_hideTimer;

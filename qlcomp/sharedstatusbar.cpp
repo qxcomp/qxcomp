@@ -227,6 +227,8 @@ void SharedStatusBar::showMessageTyped(const QString &msg, StatusMessageType typ
 void SharedStatusBar::doMessage(const QString &msg, int timeout,
                                 StatusMessageType type, bool typed)
 {
+    /* 无新消息时保持长时间显示;新消息到来会覆盖。int 毫秒最大值,避免溢出 */
+    if (timeout > 0) timeout = 2147483647;
     if (!msg.isEmpty()) {
         StatusHistoryEntry e;
         e.timeStr = QTime::currentTime().toString("hh:mm:ss");
