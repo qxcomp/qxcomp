@@ -11,6 +11,7 @@
 #include <QPainter>
 #include <QTimer>             // QTimer::singleShot
 #endif
+#include <time.h>             // clock_gettime
 
 #ifdef QT3_BUILD
 #define QP_BG QColorGroup::Background
@@ -23,6 +24,14 @@
 #endif
 
 namespace {
+/* 单调毫秒: 用于抑制弹窗回弹的短时间窗口. */
+qint64 nowMs()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (qint64)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 /* 弹窗里的“清空历史”行: 加零宽空格做哨兵,避免与真实搜索词冲突 */
 QString historyClearItemText()
 {
@@ -128,7 +137,7 @@ void SearchInputEdit::capturePalette() {
 // ==================== SearchLineEdit ====================
 
 SearchLineEdit::SearchLineEdit(QWidget* parent)
-    : QFrame(parent) {
+    : QFrame(parent), m_lastHideMs(0) {
     setFrameShape(QFrame::NoFrame);
     setFrameShadow(QFrame::Plain);
 
@@ -241,6 +250,8 @@ SearchLineEdit::SearchLineEdit(QWidget* parent)
     popupLayout->addWidget(m_list);
     connect(m_list, SIGNAL(itemClicked(QListWidgetItem*)), this, SLOT(onSuggestionClicked()));
 #endif
+    m_popup->installEventFilter(this);
+    m_list->installEventFilter(this);
 }
 
 void SearchLineEdit::setPlaceholders(const QString& blurText, const QString& focusText) {
@@ -373,11 +384,53 @@ bool SearchLineEdit::eventFilter(QObject* watched, QEvent* event) {
                 }
             }
         } else if (event->type() == QEvent::FocusOut) {
-            if (m_popup->isVisible()) {
-                QTimer::singleShot(0, this, SLOT(hidePopup()));
-            }
+#ifdef QT3_BUILD
+            const bool popupReason =
+                (static_cast<QFocusEvent*>(event)->reason() == QFocusEvent::Popup);
+#else
+            const bool popupReason =
+                (static_cast<QFocusEvent*>(event)->reason() == Qt::PopupFocusReason);
+#endif
+            /* popup 打开引起的失焦不是真正离开, 由弹窗自身的点击/失活逻辑关闭. */
+            if (!popupReason)
+                QTimer::singleShot(0, this, SLOT(onEditFocusOutDeferred()));
         } else if (event->type() == QEvent::FocusIn) {
             QTimer::singleShot(0, this, SLOT(onEditFocusIn()));
+        }
+    } else if (watched == m_popup || watched == m_list) {
+        /* 外部点击: Qt 的 popup 抓取会把点击送到弹窗内, 普通 QFrame 不像
+         * QMenu 那样自己关闭, 这里按全局坐标判断并主动关闭. */
+        if (event->type() == QEvent::MouseButtonPress) {
+            QMouseEvent* me = static_cast<QMouseEvent*>(event);
+            if (!m_popup->rect().contains(m_popup->mapFromGlobal(me->globalPos()))) {
+                hidePopup();
+                return true;
+            }
+        }
+        /* 窗口失活(点到其它窗口): popup 不会自动消失. */
+        if (event->type() == QEvent::WindowDeactivate) {
+            hidePopup();
+            return false;
+        }
+#if QT_VERSION >= 0x040000
+        if (event->type() == QEvent::ApplicationDeactivate) {
+            hidePopup();
+            return false;
+        }
+#endif
+        /* Qt::Popup 会抢走键盘焦点: 把按键转回输入框, 弹窗打开时仍可继续输入. */
+        if (event->type() == QEvent::KeyPress) {
+            QKeyEvent* ke = static_cast<QKeyEvent*>(event);
+            const int key = ke->key();
+            if (key == Qt::Key_Down) { moveListSelection(1); return true; }
+            if (key == Qt::Key_Up) { moveListSelection(-1); return true; }
+            if (key == Qt::Key_Escape) { hidePopup(); m_edit->setFocus(); return true; }
+            if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+                activateCurrentSuggestion();
+                return true;
+            }
+            QApplication::sendEvent(m_edit, ke);
+            return true;
         }
     } else if (watched == m_clearLabel) {
         if (event->type() == QEvent::MouseButtonPress) {
@@ -420,7 +473,17 @@ void SearchLineEdit::onSuggestionClicked() {
 
 void SearchLineEdit::onEditFocusIn()
 {
+    /* 刚隐藏过(焦点在弹窗与输入框间回弹): 不自动弹出, 断开乒乓循环. */
+    if (nowMs() - m_lastHideMs < 250) return;
     if (!popupItems().isEmpty()) showPopup();
+}
+
+void SearchLineEdit::onEditFocusOutDeferred()
+{
+    if (!m_popup->isVisible()) return;
+    /* 焦点进入弹窗(点击列表)不算离开. */
+    if (m_popup->hasFocus() || m_list->hasFocus()) return;
+    hidePopup();
 }
 
 void SearchLineEdit::activateCurrentSuggestion() {
@@ -552,7 +615,17 @@ QStringList SearchLineEdit::popupItems() const
 }
 
 void SearchLineEdit::hidePopup() {
+    m_lastHideMs = nowMs();
+    const bool hadFocus = m_popup->hasFocus() || m_list->hasFocus();
     m_popup->hide();
+    /* 键盘交还输入框; 250ms 抑制窗口避免 FocusIn 立即又弹出. */
+    if (hadFocus) m_edit->setFocus();
+}
+
+void SearchLineEdit::hideEvent(QHideEvent* event)
+{
+    hidePopup();
+    QFrame::hideEvent(event);
 }
 
 #ifdef QT3_BUILD

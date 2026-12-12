@@ -70,12 +70,15 @@ signals:
 protected:
     void paintEvent(QPaintEvent* event);
     bool eventFilter(QObject* watched, QEvent* event);
+    void hideEvent(QHideEvent* event);   /* 自身隐藏时同步关闭 popup */
 
 private slots:
     void onEditTextChanged(const QString& text);
     void onClearClicked();
     void onSuggestionClicked();
     void onEditFocusIn();
+    void onEditFocusOutDeferred();
+    void hidePopup();   /* 被 SLOT() 字符串引用, 必须在元对象里 */
 
 private:
     SearchInputEdit* m_edit;
@@ -85,9 +88,9 @@ private:
     QStringList m_history;
     QFrame* m_popup;
     SearchList* m_list;
+    qint64 m_lastHideMs;   /* 刚隐藏过时不自动弹出, 断开 FocusIn/Out 乒乓 */
 
     void showPopup();
-    void hidePopup();
     void moveListSelection(int delta);
     void activateCurrentSuggestion();
     QString currentSuggestion() const;
